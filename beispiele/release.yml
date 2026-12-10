@@ -1,0 +1,25 @@
+# Release bauen, sobald ein Tag wie v1.0.0 gepusht wird.
+# Die eigentlichen Schritte stehen zentral in Fritze1974/admidio-plugin-workflows.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: Fritze1974/admidio-plugin-workflows/.github/workflows/plugin-release.yml@v1
+    with:
+      plugin-name: meinplugin
+      release-title: 'Mein Plugin für Admidio (meinplugin)'
+      # optional:
+      # version-constant: 'src/lib.php:MP_VERSION'
+      # readme-files: 'README.md README.de.md'
+      # readme-pattern: 'Version {version}'
+      # changelog-file: 'CHANGELOG.md'
+      # install-note-de: 'Vor einem Update eine Datensicherung anlegen.'
+      # install-note-en: 'Create a backup before updating.'

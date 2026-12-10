@@ -1,0 +1,24 @@
+# Sicherheits-Scan bei Push, Pull Request und einmal pro Woche.
+# Die eigentlichen Schritte stehen zentral in Fritze1974/admidio-plugin-workflows.
+name: Admidio Plugin Security Scan
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  schedule:
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  security-scan:
+    uses: Fritze1974/admidio-plugin-workflows/.github/workflows/plugin-security-scan.yml@v1
+    # optional:
+    # with:
+    #   php-version: '8.2'
+    #   semgrep-blocking: true
+    #   psalm-config: 'psalm.xml'

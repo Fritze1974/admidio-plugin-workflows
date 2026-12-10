@@ -1,0 +1,166 @@
+# Gemeinsamer Release-Workflow für Admidio-6-Plugins
+#
+# Wird aus dem Plugin-Repo aufgerufen, sobald dort ein Tag wie v1.0.0 gepusht wird:
+#   prüft Versionsnummern, PHP-Syntax und Sprachdateien, baut aus dem Repo (ohne alles, was in
+#   .gitattributes als export-ignore steht) <plugin-name>-X.Y.Z.zip und legt das GitHub-Release
+#   mit dem passenden Abschnitt aus CHANGELOG.md an. Versionen mit Bindestrich (z. B. 4.0.0-beta.1)
+#   werden als Vorabversion veröffentlicht.
+#
+# Aufruf siehe README.md. Das aufrufende Repo muss "contents: write" erlauben.
+name: Plugin-Release
+
+on:
+  workflow_call:
+    inputs:
+      plugin-name:
+        description: 'Ordner- und Dateiname des Plugins, z. B. cashbook (ergibt cashbook-1.0.0.zip mit Ordner cashbook/)'
+        required: true
+        type: string
+      release-title:
+        description: 'Titel des Releases ohne Versionsnummer, z. B. "Kassenbuch für Admidio (cashbook)"'
+        required: true
+        type: string
+      version-constant:
+        description: 'Optional: Datei und PHP-Konstante mit der Versionsnummer, z. B. src/lib.php:CB_VERSION'
+        required: false
+        type: string
+        default: ''
+      readme-files:
+        description: 'README-Dateien, die die Version nennen müssen (leer = keine Prüfung)'
+        required: false
+        type: string
+        default: 'README.md README.de.md'
+      readme-pattern:
+        description: 'Text, den jede README enthalten muss. {version} wird ersetzt. Erweiterter regulärer Ausdruck.'
+        required: false
+        type: string
+        default: 'Version {version}'
+      changelog-file:
+        description: 'Changelog mit Abschnitten "## X.Y.Z" (leer = Release-Text von GitHub erzeugen lassen)'
+        required: false
+        type: string
+        default: 'CHANGELOG.md'
+      install-note-de:
+        description: 'Optional: zusätzlicher deutscher Hinweis unter der Installationsanleitung'
+        required: false
+        type: string
+        default: ''
+      install-note-en:
+        description: 'Optional: zusätzlicher englischer Hinweis unter der Installationsanleitung'
+        required: false
+        type: string
+        default: ''
+      php-version:
+        description: 'PHP-Version für die Syntaxprüfung'
+        required: false
+        type: string
+        default: '8.2'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      PLUGIN_NAME: ${{ inputs.plugin-name }}
+      RELEASE_TITLE: ${{ inputs.release-title }}
+      VERSION_CONSTANT: ${{ inputs.version-constant }}
+      README_FILES: ${{ inputs.readme-files }}
+      README_PATTERN: ${{ inputs.readme-pattern }}
+      CHANGELOG_FILE: ${{ inputs.changelog-file }}
+      INSTALL_NOTE_DE: ${{ inputs.install-note-de }}
+      INSTALL_NOTE_EN: ${{ inputs.install-note-en }}
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7
+
+      - name: PHP einrichten
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          coverage: none
+
+      - name: Eingaben prüfen
+        run: |
+          [[ "$PLUGIN_NAME" =~ ^[a-z0-9_-]+$ ]] || { echo "::error::plugin-name '$PLUGIN_NAME' darf nur a-z, 0-9, _ und - enthalten"; exit 1; }
+          [[ "$GITHUB_REF_TYPE" = "tag" ]] || { echo "::error::Der Release-Workflow läuft nur für Tags (aktuell: $GITHUB_REF_TYPE $GITHUB_REF_NAME)"; exit 1; }
+
+      - name: Versionsnummern prüfen
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          # Punkte in der Version für reguläre Ausdrücke maskieren
+          VERSION_RE="${VERSION//./\\.}"
+
+          JSON=$(php -r 'echo json_decode(file_get_contents("plugin.json"))->version ?? "";')
+          [ "$JSON" = "$VERSION" ] || { echo "::error::version '$JSON' in plugin.json passt nicht zu $GITHUB_REF_NAME"; exit 1; }
+
+          if [ -n "$VERSION_CONSTANT" ]; then
+            DATEI="${VERSION_CONSTANT%%:*}"
+            NAME="${VERSION_CONSTANT#*:}"
+            CODE=$(grep -oP "const ${NAME} = '\K[^']+" "$DATEI" || true)
+            [ "$CODE" = "$VERSION" ] || { echo "::error::$NAME '$CODE' in $DATEI passt nicht zu $GITHUB_REF_NAME"; exit 1; }
+          fi
+
+          MUSTER="${README_PATTERN//\{version\}/$VERSION_RE}"
+          for f in $README_FILES; do
+            [ -f "$f" ] || { echo "::error::$f fehlt"; exit 1; }
+            grep -Eq -- "$MUSTER" "$f" || { echo "::error::$f enthält nicht '${README_PATTERN//\{version\}/$VERSION}'"; exit 1; }
+          done
+
+          if [ -n "$CHANGELOG_FILE" ]; then
+            grep -Eq "^## ${VERSION_RE}( |$)" "$CHANGELOG_FILE" || { echo "::error::$CHANGELOG_FILE hat keinen Abschnitt '## $VERSION'"; exit 1; }
+          fi
+
+      - name: PHP-Syntax prüfen
+        run: |
+          find . -name '*.php' -not -path './.git/*' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
+
+      - name: Sprachdateien prüfen
+        run: |
+          shopt -s nullglob
+          for f in languages/*.xml; do
+            # shellcheck disable=SC2016 # $argv und $x sind PHP-Variablen
+            php -r '$x = simplexml_load_file($argv[1]); if ($x === false) exit(1); echo $argv[1], ": ", count($x->string), " Texte\n";' "$f"
+          done
+
+      - name: Plugin-ZIP bauen
+        run: |
+          # git archive lässt alles weg, was in .gitattributes als export-ignore steht (docs/, .github/ ...)
+          git archive --format=zip --prefix="$PLUGIN_NAME/" -o "$PLUGIN_NAME-$VERSION.zip" HEAD
+          unzip -l "$PLUGIN_NAME-$VERSION.zip"
+          if unzip -l "$PLUGIN_NAME-$VERSION.zip" | grep -q "$PLUGIN_NAME/.github/"; then
+            echo "::warning::.github/ ist im ZIP. In .gitattributes fehlt '/.github export-ignore'."
+          fi
+
+      - name: Release-Text zusammenstellen
+        run: |
+          : > release-notes.md
+          if [ -n "$CHANGELOG_FILE" ]; then
+            awk -v v="$VERSION" '
+              index($0, "## " v) == 1 && (length($0) == length("## " v) || substr($0, length("## " v) + 1, 1) == " ") { an=1; next }
+              an && /^## / { exit }
+              an           { print }
+            ' "$CHANGELOG_FILE" > release-notes.md
+          fi
+          {
+            echo ""
+            echo "**Installation:** \`$PLUGIN_NAME-$VERSION.zip\` in Admidio 6 unter *Administration → Plugin-Manager* hochladen und aktivieren."
+            if [ -n "$INSTALL_NOTE_DE" ]; then echo "$INSTALL_NOTE_DE"; fi
+            echo ""
+            echo "**Installation:** upload \`$PLUGIN_NAME-$VERSION.zip\` in Admidio 6 under *Administration → Plugin manager* and enable it."
+            if [ -n "$INSTALL_NOTE_EN" ]; then echo "$INSTALL_NOTE_EN"; fi
+          } >> release-notes.md
+          cat release-notes.md
+
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARGS=(--title "$RELEASE_TITLE $VERSION" --notes-file release-notes.md)
+          # Versionen wie 4.0.0-beta.1 als Vorabversion kennzeichnen
+          if [[ "$VERSION" == *-* ]]; then ARGS+=(--prerelease); fi
+          # Ohne Changelog ergänzt GitHub die Liste der Änderungen seit dem letzten Tag
+          if [ -z "$CHANGELOG_FILE" ]; then ARGS+=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" "$PLUGIN_NAME-$VERSION.zip" "${ARGS[@]}"

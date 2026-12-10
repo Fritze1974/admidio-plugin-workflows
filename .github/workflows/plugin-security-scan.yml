@@ -1,0 +1,85 @@
+# Gemeinsamer Sicherheits-Scan für Admidio-6-Plugins
+#
+# Gitleaks (Secrets), Semgrep (SAST ohne Account), Composer Audit (falls composer.lock vorhanden)
+# und Psalm Taint-Analyse (falls psalm.xml vorhanden).
+#
+# Aufruf siehe README.md. Das aufrufende Repo muss "contents: read" und
+# "pull-requests: read" erlauben (Gitleaks liest bei Pull Requests die Commit-Liste).
+name: Plugin-Sicherheits-Scan
+
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        description: 'PHP-Version für Composer und Psalm'
+        required: false
+        type: string
+        default: '8.2'
+      semgrep-configs:
+        description: 'Semgrep-Regelsätze, durch Leerzeichen getrennt'
+        required: false
+        type: string
+        default: 'p/security-audit p/owasp-top-ten p/php p/secrets'
+      semgrep-blocking:
+        description: 'true = Semgrep-Funde lassen den Scan fehlschlagen'
+        required: false
+        type: boolean
+        default: false
+      gitleaks:
+        description: 'false = Gitleaks auslassen'
+        required: false
+        type: boolean
+        default: true
+      psalm-config:
+        description: 'Pfad zur Psalm-Konfiguration. Fehlt die Datei, wird Psalm übersprungen.'
+        required: false
+        type: string
+        default: 'psalm.xml'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7 # nosemgrep
+        with:
+          # Gitleaks braucht die Commits des Pull Requests samt Vorgänger, eine flache Kopie reicht nicht
+          fetch-depth: 0
+
+      - name: Gitleaks (Secrets und Passwörter finden)
+        if: inputs.gitleaks
+        uses: gitleaks/gitleaks-action@v3 # nosemgrep
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
+
+      - name: Semgrep (lokaler SAST-Scan ohne Account)
+        continue-on-error: ${{ !inputs.semgrep-blocking }}
+        env:
+          SEMGREP_CONFIGS: ${{ inputs.semgrep-configs }}
+        run: |
+          ARGS=()
+          for c in $SEMGREP_CONFIGS; do ARGS+=(--config "$c"); done
+          docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep \
+            semgrep scan "${ARGS[@]}" --metrics=off --error
+
+      - name: PHP und Composer einrichten
+        uses: shivammathur/setup-php@v2 # nosemgrep
+        with:
+          php-version: ${{ inputs.php-version }}
+          tools: composer, psalm
+          coverage: none
+
+      - name: Composer Audit (falls composer.lock vorhanden)
+        if: hashFiles('composer.lock') != ''
+        run: composer audit --locked --no-dev
+
+      - name: Psalm Taint-Analyse (falls Konfiguration vorhanden)
+        if: hashFiles(inputs.psalm-config) != ''
+        env:
+          PSALM_CONFIG: ${{ inputs.psalm-config }}
+        run: psalm --config="$PSALM_CONFIG" --taint-analysis --no-progress --output-format=github
