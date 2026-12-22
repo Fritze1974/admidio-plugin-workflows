@@ -20,5 +20,6 @@ jobs:
     # optional:
     # with:
     #   php-version: '8.2'
-    #   semgrep-blocking: true
+    #   semgrep-blocking: true          # erst einschalten, wenn alle Funde gesichtet sind
+    #   semgrep-exclude-rules: 'javascript.browser.security.raw-html-concat.raw-html-concat'
     #   psalm-config: 'psalm.xml'

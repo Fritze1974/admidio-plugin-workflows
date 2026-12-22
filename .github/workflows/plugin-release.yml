@@ -4,7 +4,8 @@
 #   prüft Versionsnummern, PHP-Syntax und Sprachdateien, baut aus dem Repo (ohne alles, was in
 #   .gitattributes als export-ignore steht) <plugin-name>-X.Y.Z.zip und legt das GitHub-Release
 #   mit dem passenden Abschnitt aus CHANGELOG.md an. Versionen mit Bindestrich (z. B. 4.0.0-beta.1)
-#   werden als Vorabversion veröffentlicht.
+#   werden als Vorabversion veröffentlicht. Die SHA-256-Prüfsumme des ZIPs steht im Release-Text
+#   und in der Zusammenfassung des Laufs (für das Plugin-Verzeichnis auf admidio.org).
 #
 # Aufruf siehe README.md. Das aufrufende Repo muss "contents: write" erlauben.
 name: Plugin-Release
@@ -73,10 +74,10 @@ jobs:
       INSTALL_NOTE_EN: ${{ inputs.install-note-en }}
     steps:
       - name: Code holen
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: PHP einrichten
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ inputs.php-version }}
           coverage: none
@@ -134,6 +135,21 @@ jobs:
             echo "::warning::.github/ ist im ZIP. In .gitattributes fehlt '/.github export-ignore'."
           fi
 
+      - name: SHA-256 berechnen
+        run: |
+          SHA256=$(sha256sum "$PLUGIN_NAME-$VERSION.zip" | cut -d' ' -f1)
+          echo "SHA256=$SHA256" >> "$GITHUB_ENV"
+          echo "SHA-256 von $PLUGIN_NAME-$VERSION.zip: $SHA256"
+          {
+            echo "### $PLUGIN_NAME-$VERSION.zip"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version | $VERSION |"
+            echo "| SHA-256 | \`$SHA256\` |"
+            echo "| Download | $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$PLUGIN_NAME-$VERSION.zip |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Release-Text zusammenstellen
         run: |
           : > release-notes.md
@@ -151,6 +167,8 @@ jobs:
             echo ""
             echo "**Installation:** upload \`$PLUGIN_NAME-$VERSION.zip\` in Admidio 6 under *Administration → Plugin manager* and enable it."
             if [ -n "$INSTALL_NOTE_EN" ]; then echo "$INSTALL_NOTE_EN"; fi
+            echo ""
+            echo "**SHA-256** (\`$PLUGIN_NAME-$VERSION.zip\`): \`$SHA256\`"
           } >> release-notes.md
           cat release-notes.md
 

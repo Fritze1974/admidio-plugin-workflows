@@ -1,0 +1,19 @@
+# PHP-Prüfung bei jedem Push, mit allen von Admidio 6 unterstützten PHP-Versionen.
+# Die eigentlichen Schritte stehen zentral in Fritze1974/admidio-plugin-workflows.
+name: PHP-Check
+
+on:
+  push:
+    branches: [ '**' ]
+  # Nur nötig, wenn andere aus einem Fork Pull Requests schicken:
+  # pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  php-check:
+    uses: Fritze1974/admidio-plugin-workflows/.github/workflows/plugin-php-check.yml@v1
+    # optional, z. B. um in privaten Repos Actions-Minuten zu sparen:
+    # with:
+    #   php-versions: '["8.2", "8.6"]'

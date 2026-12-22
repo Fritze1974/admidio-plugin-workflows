@@ -1,0 +1,63 @@
+# Gemeinsame PHP-Prüfung für Admidio-6-Plugins
+#
+# Prüft bei jedem Push die Syntax aller PHP-Dateien mit jeder unterstützten PHP-Version.
+# Syntaxfehler lassen die Prüfung scheitern, Hinweise auf veraltete Schreibweisen (Deprecated)
+# erscheinen nur als Warnung.
+#
+# Aufruf siehe README.md. Das aufrufende Repo muss "contents: read" erlauben.
+name: Plugin-PHP-Prüfung
+
+on:
+  workflow_call:
+    inputs:
+      php-versions:
+        description: 'PHP-Versionen als JSON-Liste. Admidio 6 verlangt mindestens 8.2.'
+        required: false
+        type: string
+        default: '["8.2", "8.3", "8.4", "8.5", "8.6"]'
+
+permissions:
+  contents: read
+
+jobs:
+  php-syntax:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      # Alle Versionen zu Ende prüfen, auch wenn eine scheitert
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(inputs.php-versions) }}
+    steps:
+      - name: Code holen
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: PHP einrichten
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+
+      - name: PHP-Syntax prüfen
+        run: |
+          anzahl=0
+          fehler=0
+          while IFS= read -r -d '' datei; do
+            datei="${datei#./}"
+            anzahl=$((anzahl + 1))
+            status=0
+            ausgabe=$(php -d display_errors=1 -d log_errors=0 -d error_reporting=-1 -l "$datei" 2>&1) || status=$?
+            # Erste Meldung mit Zeilennummer, z. B. "Parse error: ... in src/lib.php on line 3"
+            meldung=$(grep -m1 -E '^(PHP )?(Parse error|Fatal error|Deprecated|Warning):' <<< "$ausgabe" || true)
+            zeile=$(sed -nE 's/.* on line ([0-9]+)$/\1/p' <<< "$meldung")
+            if [ "$status" -ne 0 ]; then
+              fehler=$((fehler + 1))
+              echo "::error file=$datei,line=${zeile:-1}::${meldung:-$ausgabe}"
+            elif [ -n "$meldung" ]; then
+              echo "::warning file=$datei,line=${zeile:-1}::$meldung"
+            fi
+          done < <(find . -name '*.php' -not -path './.git/*' -not -path './vendor/*' -print0)
+          echo "$anzahl PHP-Dateien geprüft, $fehler mit Fehlern"
+          [ "$fehler" -eq 0 ]
