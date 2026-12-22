@@ -1,16 +1,17 @@
 # Gemeinsame GitHub-Workflows für Admidio-Plugins
 
-Wiederverwendbare Workflows (`workflow_call`) für Admidio-6-Plugins. Release-Bau und Sicherheits-Scan stehen nur noch hier, jedes Plugin ruft sie mit einer kurzen Datei auf.
+Wiederverwendbare Workflows (`workflow_call`) für Admidio-6-Plugins. Release-Bau, PHP-Prüfung und Sicherheits-Scan stehen nur noch hier, jedes Plugin ruft sie mit einer kurzen Datei auf.
 
 | Workflow | Zweck |
 |---|---|
-| [`plugin-release.yml`](.github/workflows/plugin-release.yml) | Prüft Tag, `plugin.json`, optional eine PHP-Konstante, README und CHANGELOG auf dieselbe Version, prüft PHP-Syntax und Sprachdateien, baut `<plugin>-X.Y.Z.zip` mit `git archive` und legt das GitHub-Release an. Versionen mit Bindestrich (`4.0.0-beta.1`) werden Vorabversion. |
+| [`plugin-release.yml`](.github/workflows/plugin-release.yml) | Prüft Tag, `plugin.json`, optional eine PHP-Konstante, README und CHANGELOG auf dieselbe Version, prüft PHP-Syntax und Sprachdateien, baut `<plugin>-X.Y.Z.zip` mit `git archive` und legt das GitHub-Release an. Die SHA-256-Prüfsumme des ZIPs steht im Release-Text und in der Zusammenfassung des Laufs. Versionen mit Bindestrich (`4.0.0-beta.1`) werden Vorabversion. |
+| [`plugin-php-check.yml`](.github/workflows/plugin-php-check.yml) | Prüft bei jedem Push die PHP-Syntax mit PHP 8.2 bis 8.6. Veraltete Schreibweisen erscheinen als Warnung. |
 | [`plugin-security-scan.yml`](.github/workflows/plugin-security-scan.yml) | Gitleaks, Semgrep (ohne Account), Composer Audit (wenn `composer.lock` da ist) und Psalm Taint-Analyse (wenn `psalm.xml` da ist). |
 | [`actionlint.yml`](.github/workflows/actionlint.yml) | Prüft die Workflows dieses Repos selbst. |
 
 ## Einbinden
 
-Vorlagen zum Kopieren liegen in [`beispiele/`](beispiele/). Für ein Plugin reichen zwei Dateien in `.github/workflows/`:
+Vorlagen zum Kopieren liegen in [`beispiele/`](beispiele/). Für ein Plugin reichen drei Dateien in `.github/workflows/`:
 
 ```yaml
 # .github/workflows/release.yml
@@ -27,6 +28,19 @@ jobs:
       plugin-name: cashbook
       release-title: 'Kassenbuch für Admidio (cashbook)'
       version-constant: 'src/lib.php:CB_VERSION'
+```
+
+```yaml
+# .github/workflows/php-check.yml
+name: PHP-Check
+on:
+  push:
+    branches: [ '**' ]
+permissions:
+  contents: read
+jobs:
+  php-check:
+    uses: Fritze1974/admidio-plugin-workflows/.github/workflows/plugin-php-check.yml@v1
 ```
 
 ```yaml
@@ -64,6 +78,12 @@ Die Rechte (`permissions`) muss das aufrufende Repo vergeben. Ein aufgerufener W
 | `install-note-de`, `install-note-en` | nein | leer | Zusatzzeile unter der Installationsanleitung |
 | `php-version` | nein | `8.2` | PHP für `php -l` |
 
+### plugin-php-check.yml
+
+| Eingabe | Standard | Bedeutung |
+|---|---|---|
+| `php-versions` | `["8.2", "8.3", "8.4", "8.5", "8.6"]` | PHP-Versionen als JSON-Liste. Jede Version ist ein eigener Job und zählt in privaten Repos einzeln auf die Actions-Minuten. |
+
 ### plugin-security-scan.yml
 
 | Eingabe | Standard | Bedeutung |
@@ -71,8 +91,17 @@ Die Rechte (`permissions`) muss das aufrufende Repo vergeben. Ein aufgerufener W
 | `php-version` | `8.2` | PHP für Composer und Psalm |
 | `semgrep-configs` | `p/security-audit p/owasp-top-ten p/php p/secrets` | Semgrep-Regelsätze |
 | `semgrep-blocking` | `false` | `true` = Semgrep-Funde lassen den Lauf scheitern |
+| `semgrep-exclude-rules` | leer | Volle IDs von Semgrep-Regeln, die ausgelassen werden, durch Leerzeichen getrennt |
 | `gitleaks` | `true` | `false` = Gitleaks auslassen |
 | `psalm-config` | `psalm.xml` | Fehlt die Datei, wird Psalm übersprungen |
+
+### Semgrep blockierend schalten
+
+Ohne `semgrep-blocking` zeigt der Scan Funde als Warnung am Code und als Tabelle in der Zusammenfassung des Laufs, bleibt aber grün. So wird er blockierend:
+
+1. Alle Funde durchsehen und echte Fehler beheben.
+2. Fehlalarme in der gemeldeten Zeile mit `// nosemgrep: <Regel-ID>` und einer kurzen Begründung kennzeichnen. Passt eine Regel grundsätzlich nicht zum Plugin, sie über `semgrep-exclude-rules` auslassen.
+3. Im Plugin `semgrep-blocking: true` setzen.
 
 ## Versionen
 
@@ -84,6 +113,8 @@ git push origin v1.1.0 && git push -f origin v1
 ```
 
 Unverträgliche Änderungen (Eingabe umbenannt oder entfernt) bekommen `v2`, die Plugins stellen dann einzeln um.
+
+Die verwendeten Actions sind auf feste Commits gesetzt, die Version steht als Kommentar dahinter. Dependabot schlägt Updates wöchentlich als Pull Request vor. Bei den Plugins kommen sie erst an, wenn `v1` nachgezogen ist.
 
 ## Voraussetzungen
 
