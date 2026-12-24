@@ -1,0 +1,133 @@
+# Gemeinsame Code-Prüfung für Admidio-6-Plugins
+#
+# Sprachdateien: Alle Texte aus en.xml müssen in den Pflichtsprachen vorhanden sein, kein Schlüssel doppelt.
+# PHPStan: Prüft gegen den Admidio-Core, ob aufgerufene Klassen, Funktionen und Methoden existieren
+# und mit passenden Parametern aufgerufen werden. Der Core wird nur gelesen, nicht ausgeführt.
+#
+# Aufruf siehe README.md. Das aufrufende Repo muss "contents: read" erlauben.
+name: Plugin-Code-Prüfung
+
+on:
+  workflow_call:
+    inputs:
+      admidio-ref:
+        description: 'Branch, Tag oder Commit von Admidio/admidio, gegen den geprüft wird'
+        required: false
+        type: string
+        default: 'master'
+      phpstan-level:
+        description: 'PHPStan-Stufe. Ab 2 werden auch Methoden von Admidio-Objekten geprüft.'
+        required: false
+        type: string
+        default: '2'
+      required-languages:
+        description: 'Sprachen, die alle Texte aus en.xml enthalten müssen, durch Leerzeichen getrennt'
+        required: false
+        type: string
+        default: 'de de-DE'
+
+permissions:
+  contents: read
+
+jobs:
+  code-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code holen
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: PHP und PHPStan einrichten
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.2'
+          # Feste Version, damit neue PHPStan-Regeln nicht ohne Änderung am Code einen Lauf scheitern lassen
+          tools: phpstan:2.4.1
+          coverage: none
+
+      - name: Sprachdateien prüfen
+        env:
+          REQUIRED_LANGUAGES: ${{ inputs.required-languages }}
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+
+          if not os.path.isfile("languages/en.xml"):
+              print("::notice::languages/en.xml fehlt, die Sprachprüfung wird übersprungen.")
+              sys.exit(0)
+
+          fehler = 0
+
+          def melde(datei, text):
+              global fehler
+              fehler += 1
+              print(f"::error file={datei}::{text}")
+
+          texte = {}
+          for datei in sorted(glob.glob("languages/*.xml")):
+              try:
+                  namen = Counter(e.get("name") for e in ET.parse(datei).getroot().iter("string"))
+              except ET.ParseError as e:
+                  melde(datei, f"Kein gültiges XML: {e}")
+                  continue
+              texte[os.path.basename(datei)[:-4]] = set(namen)
+              print(f"{datei}: {len(namen)} Texte")
+              for name, anzahl in namen.items():
+                  if anzahl > 1:
+                      melde(datei, f"{name} ist {anzahl}-mal vorhanden")
+
+          for sprache in os.environ["REQUIRED_LANGUAGES"].split():
+              datei = f"languages/{sprache}.xml"
+              if not os.path.isfile(datei):
+                  melde("languages/en.xml", f"{datei} fehlt")
+              elif sprache in texte and "en" in texte:
+                  for name in sorted(texte["en"] - texte[sprache]):
+                      melde(datei, f"{name} fehlt")
+                  for name in sorted(texte[sprache] - texte["en"]):
+                      melde(datei, f"{name} fehlt in languages/en.xml")
+
+          sys.exit(1 if fehler else 0)
+          PY
+
+      - name: Admidio-Core holen
+        if: ${{ !cancelled() }}
+        env:
+          ADMIDIO_REF: ${{ inputs.admidio-ref }}
+        run: |
+          git init -q "$RUNNER_TEMP/admidio"
+          cd "$RUNNER_TEMP/admidio"
+          git fetch -q --depth 1 https://github.com/Admidio/admidio.git "$ADMIDIO_REF"
+          git checkout -q FETCH_HEAD
+          echo "PHPStan prüft gegen Admidio \`$ADMIDIO_REF\` ($(git rev-parse --short HEAD))" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: PHPStan
+        if: ${{ !cancelled() }}
+        env:
+          PHPSTAN_LEVEL: ${{ inputs.phpstan-level }}
+        run: |
+          cat > "$RUNNER_TEMP/phpstan.neon" <<NEON
+          parameters:
+            paths:
+              - $GITHUB_WORKSPACE
+            excludePaths:
+              - $GITHUB_WORKSPACE/vendor (?)
+              - $GITHUB_WORKSPACE/libs (?)
+            scanDirectories:
+              - $RUNNER_TEMP/admidio/src
+              - $RUNNER_TEMP/admidio/system
+            tmpDir: $RUNNER_TEMP/phpstan
+            reportUnmatchedIgnoredErrors: false
+            ignoreErrors:
+              # Globale Variablen wie \$gDb setzt Admidio erst zur Laufzeit. Tippfehler innerhalb
+              # von Funktionen ("Undefined variable") meldet PHPStan weiterhin.
+              - '#^Variable \\$\w+ might not be defined\.\$#'
+              # Diese Konstanten legt Admidio beim Start an
+              - '#^Constant (TABLE_PREFIX|ADMIDIO_URL|ADMIDIO_PATH) not found\.\$#'
+          NEON
+          phpstan analyse --configuration="$RUNNER_TEMP/phpstan.neon" --level="$PHPSTAN_LEVEL" \
+            --memory-limit=2G --no-progress --error-format=github
